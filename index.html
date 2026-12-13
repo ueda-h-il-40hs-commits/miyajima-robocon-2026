@@ -387,27 +387,23 @@ body{background:#101426!important;color:#fff!important}header{background:#101426
 'use strict';
 const GAS_URL="https://script.google.com/macros/s/AKfycbwWek09ZLQdoq5EsFdte7fZE40SBCvKvtk3GJJlSU5Et1CJREuC4rrdw5K-DASAXthc/exec";
 const allowed=new Set(["readTournament", "saveTournament", "loginAdmin", "logoutAdmin", "listTeamProfiles", "readTeamProfilePhoto", "readTeamProfileAdmin", "saveTeamProfile", "galleryEditOwned", "galleryModerate", "galleryOwnedList", "galleryPhoto", "galleryPostOwned", "galleryReactionList", "gallerySetOpen", "gallerySetReaction", "readAllRuleSlides", "readRuleSlide"]);
-const nonce=Array.from(crypto.getRandomValues(new Uint8Array(32)),b=>b.toString(16).padStart(2,'0')).join('');
-let peer=null, peerOrigin='', seq=0;const pending=new Map();
-function fail(id,message){const p=pending.get(id);if(!p)return;pending.delete(id);clearTimeout(p.timer);p.bad({message});}
-function send(p){if(!peer||p.sent)return;p.sent=true;try{peer.postMessage({kind:'mj-rpc',nonce,id:p.id,method:p.method,args:p.args},peerOrigin);}catch(e){fail(p.id,e.message);}}
-window.addEventListener('message',e=>{
- const m=e.data;if(!m||m.nonce!==nonce||!/^https:\/\/[a-z0-9-]+\.googleusercontent\.com$/.test(e.origin))return;
- if(m.kind==='mj-ready'&&!peer){peer=e.source;peerOrigin=e.origin;for(const p of pending.values())send(p);return;}
- if(e.source!==peer||e.origin!==peerOrigin||m.kind!=='mj-result')return;
- const p=pending.get(m.id);if(!p)return;pending.delete(m.id);clearTimeout(p.timer);if(m.ok)p.good(m.value);else p.bad({message:String(m.error||'通信エラー')});
-});
+// Direct RPC: no embedded Google login or third-party cookies required.
+async function httpRpc(method,args,timeout=35000){
+ const controller=new AbortController();const timer=setTimeout(()=>controller.abort(),timeout);
+ try{const response=await fetch(GAS_URL,{method:'POST',mode:'cors',credentials:'omit',redirect:'follow',headers:{'Content-Type':'text/plain;charset=UTF-8'},body:JSON.stringify({rpc:1,method,args}),signal:controller.signal});
+ if(!response.ok)throw new Error('HTTP '+response.status);
+ const result=await response.json();if(!result||result.rpc!==1||typeof result.ok!=='boolean')throw new Error('通信APIの応答が正しくありません');
+ return result;}finally{clearTimeout(timer);}
+}
 function runner(good=()=>{},bad=e=>console.error(e)){
- return new Proxy({}, {get(_,key){if(key==='withSuccessHandler')return fn=>runner(fn,bad);if(key==='withFailureHandler')return fn=>runner(good,fn);if(!allowed.has(key))return undefined;return (...args)=>{const id=++seq;const p={id,method:key,args,good,bad,sent:false};p.timer=setTimeout(()=>fail(id,'GASとの接続がタイムアウトしました。元のサイトで確認してください。'),90000);pending.set(id,p);send(p);};}});
+ return new Proxy({}, {get(_,key){if(key==='withSuccessHandler')return fn=>runner(fn,bad);if(key==='withFailureHandler')return fn=>runner(good,fn);if(!allowed.has(key))return undefined;return (...args)=>{httpRpc(key,args).then(r=>{if(r.ok)good(r.value);else bad({message:String(r.error||'通信エラー')});},e=>bad({message:'GAS直接通信に失敗しました。通信環境・公開権限を確認してください。操作の結果が不明な場合は再読み込みして確認してください。 ('+e.message+')'}));};}});
 }
 window.google=window.google||{};window.google.script=window.google.script||{};Object.defineProperty(window.google.script,'run',{get:()=>runner()});
-function start(){const frame=document.createElement('iframe');frame.hidden=true;frame.title='大会データ接続';frame.referrerPolicy='no-referrer';frame.src=GAS_URL+'?githubBridge=1&nonce='+nonce;document.body.append(frame);}
-if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',start,{once:true});else start();
 })();
 </script>
 </head>
 <body>
-<header><b>MIYAJIMA / ROBOCON</b><span><span id="sync" class="badge">接続中…</span><a href="#menu">メニュー</a><a id="mjHeaderAdmin" href="#admin">運営画面</a></span></header>
+<header><b>MIYAJIMA / ROBOCON</b><span><span id="sync" class="badge">接続中…</span><a href="#menu">メニュー</a><a id="mjHeaderAdmin" href="#admin">運営画面</a></span></header><div id="mjConnectionHelp" hidden style="max-width:1000px;margin:10px auto;padding:12px;background:#35243d;color:white;border:1px solid #ff91d1;border-radius:8px">共有データを取得できません。表示中の情報は最新でない場合があります。<button type="button" onclick="location.reload()">再接続</button> <a class="btn" href="https://script.google.com/macros/s/AKfycbwWek09ZLQdoq5EsFdte7fZE40SBCvKvtk3GJJlSU5Et1CJREuC4rrdw5K-DASAXthc/exec" target="_blank" rel="noopener">予備サイトを開く</a></div>
 
 <main id="pub">
 <span id="mjHome" aria-hidden="true"></span>
@@ -415,14 +411,14 @@ if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',
 <div class="edge-rail left" aria-hidden="true"><div class="robot-edge"><svg viewBox="0 0 60 44" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><path d="M3 28h10M0 34h9" stroke="#a68aff" stroke-width="2" stroke-linecap="round" opacity=".7"/><rect x="15" y="9" width="31" height="24" rx="5" fill="#171e34" stroke="#bba5ff" stroke-width="2"/><path d="M29 9V3h8" fill="none" stroke="#bba5ff" stroke-width="2"/><circle cx="38" cy="3" r="2" fill="#ff75c8"/><rect x="22" y="15" width="20" height="10" rx="3" fill="#30234c"/><circle cx="28" cy="20" r="2.5" fill="#ff75c8"/><circle cx="36" cy="20" r="2.5" fill="#e1d4ff"/><path d="M47 23h7v7h-7" fill="none" stroke="#ff75c8" stroke-width="2"/><rect x="11" y="30" width="39" height="12" rx="6" fill="#101426" stroke="#a68aff" stroke-width="2"/><circle cx="21" cy="36" r="3" fill="#ff75c8"/><circle cx="40" cy="36" r="3" fill="#bba5ff"/></svg></div></div><div class="edge-rail right" aria-hidden="true"><div class="robot-edge"><svg viewBox="0 0 60 44" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><path d="M3 28h10M0 34h9" stroke="#a68aff" stroke-width="2" stroke-linecap="round" opacity=".7"/><rect x="15" y="9" width="31" height="24" rx="5" fill="#171e34" stroke="#bba5ff" stroke-width="2"/><path d="M29 9V3h8" fill="none" stroke="#bba5ff" stroke-width="2"/><circle cx="38" cy="3" r="2" fill="#ff75c8"/><rect x="22" y="15" width="20" height="10" rx="3" fill="#30234c"/><circle cx="28" cy="20" r="2.5" fill="#ff75c8"/><circle cx="36" cy="20" r="2.5" fill="#e1d4ff"/><path d="M47 23h7v7h-7" fill="none" stroke="#ff75c8" stroke-width="2"/><rect x="11" y="30" width="39" height="12" rx="6" fill="#101426" stroke="#a68aff" stroke-width="2"/><circle cx="21" cy="36" r="3" fill="#ff75c8"/><circle cx="40" cy="36" r="3" fill="#bba5ff"/></svg></div></div>
 <div class="hero"><div class="eyebrow">ROBOTICS CHALLENGE</div><h1>宮嶋ロボコン</h1><div class="year">2026</div>
 <p style="font-weight:bold;font-size:20px;margin:16px 0">未来を動かすのは、君だ。</p>
-<div class="dates"><div class="date"><strong>12.26 SAT</strong>クラブ大会</div><div class="date"><strong>12.27 SUN</strong>合同大会</div></div>
+<div class="dates"><div class="date"><strong>12.26 SAT</strong>クラブ大会</div><div class="date"><strong>12.27 SUN</strong>ロボット教室合同大会</div></div>
 <div>宮嶋利治学術財団 ホール　<span id="cd"></span></div></div>
 <div class="notice"><b>📢 大会からのお知らせ</b><br><span id="headline"></span></div>
 <nav id="menu" class="grid">
 <a class="tile" href="#progress">◉ 試合速報</a><a class="tile" href="#schedule">▦ プログラム</a><a class="tile" href="#teams">◷ チーム別予定</a><a class="tile" href="#results">🏆 結果・順位</a>
 <a class="tile" href="#youtube">▶ LIVE配信</a><a class="tile" href="#rules">▤ ルール</a><a class="tile" href="#venue">⌖ 会場</a><a class="tile" href="#notice">! お知らせ</a><a class="tile" href="#teamProfiles">♧ チーム紹介</a><a class="tile" href="#gallery">▣ フォトギャラリー</a></nav>
 
-<div class="tabs" style="margin-top:22px"><button id="d0" class="on" onclick="setDay(0)">12/26 クラブ大会</button><button id="d1" onclick="setDay(1)">12/27 合同大会</button></div>
+<div class="tabs" style="margin-top:22px"><button id="d0" class="on" onclick="setDay(0)">12/26 クラブ大会</button><button id="d1" onclick="setDay(1)">12/27 ロボット教室合同大会</button></div>
 
 <section id="progress"><h2>リアルタイム試合速報</h2><div id="roundBanner" aria-live="polite">第1競技</div><div id="roundStatus"><span id="rs1"></span><span id="rs2"></span></div><div id="pTimer" class="timer"></div>
 <div class="two"><div class="panel"><small>NOW / 現在</small><h3 id="now"></h3></div><div class="panel"><small>NEXT / 次</small><h3 id="next"></h3></div></div></section>
@@ -432,7 +428,7 @@ if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',
 <div class="signal-divider" aria-hidden="true"><span></span><i></i><i></i><span></span></div>
 <section id="teams"><h2>チーム別試合予定</h2><div class="panel"><label>チーム名・部門で絞り込み<input id="q" placeholder="例: ロボット教室"></label><div id="teamList" class="scroll"></div></div></section>
 <div class="signal-divider" aria-hidden="true"><span></span><i></i><i></i><span></span></div>
-<section id="teamProfiles"><h2>出場チーム紹介</h2><div class="tabs"><button id="profileD0" onclick="setDay(0)">12/26 クラブ大会</button><button id="profileD1" onclick="setDay(1)">12/27 合同大会</button></div><div class="panel"><label>チーム名・部門で検索<input id="profileSearch" type="search" placeholder="チーム名を入力"></label><p class="muted">チーム名をタップすると、マシンの工夫・大会への意気込み・写真を見られます。</p></div><div id="profileList" aria-live="polite">読み込み中…</div></section><dialog id="profileZoom"><button id="profileZoomClose" type="button">閉じる ×</button><img id="profileZoomImg" alt="マシン写真の拡大表示"></dialog>
+<section id="teamProfiles"><h2>出場チーム紹介</h2><div class="tabs"><button id="profileD0" onclick="setDay(0)">12/26 クラブ大会</button><button id="profileD1" onclick="setDay(1)">12/27 ロボット教室合同大会</button></div><div class="panel"><label>チーム名・部門で検索<input id="profileSearch" type="search" placeholder="チーム名を入力"></label><p class="muted">チーム名をタップすると、マシンの工夫・大会への意気込み・写真を見られます。</p></div><div id="profileList" aria-live="polite">読み込み中…</div></section><dialog id="profileZoom"><button id="profileZoomClose" type="button">閉じる ×</button><img id="profileZoomImg" alt="マシン写真の拡大表示"></dialog>
 <section id="results"><h2>試合結果・順位</h2><div class="panel"><div id="rank"></div></div></section>
 <div class="signal-divider" aria-hidden="true"><span></span><i></i><i></i><span></span></div>
 <div class="robot-track reverse" aria-hidden="true"><div class="robot-runner"><svg viewBox="0 0 60 44" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><path d="M3 28h10M0 34h9" stroke="#a68aff" stroke-width="2" stroke-linecap="round" opacity=".7"/><rect x="15" y="9" width="31" height="24" rx="5" fill="#171e34" stroke="#bba5ff" stroke-width="2"/><path d="M29 9V3h8" fill="none" stroke="#bba5ff" stroke-width="2"/><circle cx="38" cy="3" r="2" fill="#ff75c8"/><rect x="22" y="15" width="20" height="10" rx="3" fill="#30234c"/><circle cx="28" cy="20" r="2.5" fill="#ff75c8"/><circle cx="36" cy="20" r="2.5" fill="#e1d4ff"/><path d="M47 23h7v7h-7" fill="none" stroke="#ff75c8" stroke-width="2"/><rect x="11" y="30" width="39" height="12" rx="6" fill="#101426" stroke="#a68aff" stroke-width="2"/><circle cx="21" cy="36" r="3" fill="#ff75c8"/><circle cx="40" cy="36" r="3" fill="#bba5ff"/></svg></div></div>
@@ -445,7 +441,7 @@ if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',
 <div class="signal-divider" aria-hidden="true"><span></span><i></i><i></i><span></span></div>
 <section id="notice"><h2>重要なお知らせ</h2><div class="panel" id="pubNotice" style="white-space:pre-wrap"></div></section>
 <section id="gallery"><h2>フォトギャラリー</h2><div class="galHero"><small>MIYAJIMA / ROBOCON 2026</small><h3>PHOTO GALLERY</h3><p>君の挑戦を、みんなの思い出に。</p><button id="galToggle" aria-controls="galForm" aria-expanded="false" disabled>写真を投稿する ＋</button><span id="galReception" data-state="unknown" aria-live="polite">受付状況を確認中…</span></div>
-<div class="tabs" style="margin-top:12px"><button id="galD0" onclick="setDay(0)">12/26 クラブ大会</button><button id="galD1" onclick="setDay(1)">12/27 合同大会</button></div>
+<div class="tabs" style="margin-top:12px"><button id="galD0" onclick="setDay(0)">12/26 クラブ大会</button><button id="galD1" onclick="setDay(1)">12/27 ロボット教室合同大会</button></div>
 <form id="galForm" class="panel" hidden><div class="galFormHead"><h3>写真を投稿する</h3><button type="button" class="sec" id="galClose">× 閉じる</button></div><label>チーム名<select id="galTeam" required></select></label><label>写真（最大5枚）<input id="galFiles" type="file" accept="image/*" multiple required></label><label>カテゴリー<select id="galCat"><option>マシン</option><option>練習風景</option><option>競技</option><option>会場</option><option>表彰式</option><option>その他</option></select></label><label>コメント（任意・200文字まで）<textarea id="galComment" maxlength="200" rows="3"></textarea></label><label class="galCheck"><input type="checkbox" id="galAgree" required> 写真に写る人（未成年の場合は必要な保護者）の公開許可を確認しました。</label><p>投稿後すぐに一般公開されます。個人情報や無断撮影の写真は投稿しないでください。公開停止後も第三者が保存した画像は回収できません。</p><div class="actions galFormActions"><button type="button" class="sec" id="galCancel">キャンセル</button><button id="galSubmit">写真を投稿する</button></div><p id="galStatus" role="status"></p></form>
 <div class="tabs"><button id="galAll" type="button" class="on">すべての投稿</button><button id="galMine" type="button">自分の投稿</button></div><div class="galFilters"><label>カテゴリー<select id="galFilter"><option>すべて</option><option>マシン</option><option>練習風景</option><option>競技</option><option>会場</option><option>表彰式</option><option>その他</option></select></label></div><div id="galList" class="galGrid"></div><div class="actions"><button class="sec" id="galPrev">前へ</button><span id="galPage"></span><button class="sec" id="galNext">次へ</button></div><p id="galMsg" role="status"></p><p id="galPostResult" role="status" style="color:#7be0a4;font-weight:bold"></p></section>
 <nav id="mjMobileNav" aria-label="スマホ用固定メニュー">
@@ -472,7 +468,7 @@ if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',
 <div id="gate" class="panel" hidden><h2>運営画面への入場</h2><p>運営スタッフ専用ページです。指定されたパスワードを入力してください。</p><form id="loginForm"><label>コード<input id="pin" type="password" required></label><button>入場</button><p id="loginError" role="status"></p></form></div>
 <div id="adminBody" hidden>
 <p class="muted">登録・変更した大会データはGoogleスプレッドシートに保存され、参加者向けサイトに自動反映されます。</p>
-<div class="panel"><label>編集対象日<select id="editDay" onchange="setDay(+this.value)"><option value="0">12/26 クラブ大会</option><option value="1">12/27 合同大会</option></select></label><div id="status" class="st" role="status"></div></div>
+<div class="panel"><label>編集対象日<select id="editDay" onchange="setDay(+this.value)"><option value="0">12/26 クラブ大会</option><option value="1">12/27 ロボット教室合同大会</option></select></label><div id="status" class="st" role="status"></div></div>
 
 <div class="quicknav"><button class="sec" onclick="jump('matchControl')">試合順・進行へ ↓</button><button class="sec" onclick="jump('teamControl')">チーム登録へ ↓</button><button class="sec" onclick="jump('rankControl')">順位管理へ ↓</button><button class="sec" onclick="jump('timerControl')">タイマーへ ↓</button><button class="sec" onclick="jump('profileControl')">チーム紹介へ ↓</button></div><div class="panel" id="teamControl"><h2>チーム登録・得点</h2><form id="tf"><div class="fields">
 <label>チーム名<input id="f_name" required></label>
@@ -488,7 +484,7 @@ if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',
 <div class="panel" id="profileControl"><h2>チーム紹介管理</h2><p class="muted">編集対象日を確認し、登録済みのチームを選択してください。試合進行・得点とは別に保存されます。</p><label>対象チーム<select id="profileTeam"><option value="">チームを選択</option></select></label><button type="button" class="sec" id="profileReload">紹介を再読み込み</button><form id="profileForm"><fieldset id="profileFields" disabled><label>マシン写真（任意・1枚）<input type="file" id="paFile" accept="image/jpeg,image/png,image/webp,image/*"></label><img id="paPreview" alt="登録写真プレビュー" hidden><p id="paPhotoStatus" class="muted"></p><button type="button" class="del" id="paDelete">写真を削除</button><label>マシンの工夫（300文字まで）<textarea id="paMachine" maxlength="300" rows="3" placeholder="マシンやプログラムで工夫したところ"></textarea></label><label>大会への意気込み（300文字まで）<textarea id="paGoal" maxlength="300" rows="3" placeholder="目標やメッセージ"></textarea></label><label><input type="checkbox" id="paPublic">紹介文・写真の公開許可を確認済み（公開する）</label><p class="muted">未チェックで保存すると非公開になります。選手の顔や氏名などの個人情報を含む画像・文章は公開同意を確認してください。</p><button type="submit">保存して反映</button></fieldset></form><p id="paStatus" role="status" class="st"></p></div>
 <div class="panel"><h2>速報・お知らせ・配信</h2><label>現在の試合<input id="e_now"></label><label>次の試合<input id="e_next"></label>
 <label>お知らせ<textarea id="e_notice" rows="3"></textarea></label><label>YouTube URL<input id="e_video" type="url" placeholder="https://www.youtube.com/watch?v=..."></label>
-<label>順位の集計方法<select id="e_mode"><option value="max">最高得点（仮）</option><option value="sum">合計得点（仮）</option></select></label>
+<label>順位の集計方法<select id="e_mode"><option value="max">第1・第2競技の最高得点</option></select></label>
 <label>同点時<select id="e_tie"><option value="equal">同順位</option><option value="second">次に高い得点で比較（仮）</option></select></label>
 <button onclick="saveInfo()">保存して反映</button></div>
 
@@ -566,7 +562,7 @@ function persist(msg) {
 let toastTimer;function toast(m,w=false){const t=$('toast');t.textContent=m;t.className=w?'warn':'';t.hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>t.hidden=true,3200)}function status(m,w){const s=$('status');s.textContent=m;s.className='st'+(w?' warn':'');toast(m,w)}function jump(id){$(id).scrollIntoView({behavior:'smooth',block:'start'});}
 /* ---- helpers ---- */
 const sc=t=>[t.score1,t.score2].filter(x=>x!==null&&x!==''&&x!==undefined&&Number.isFinite(+x)).map(Number);
-const tot=(t,d)=>{const a=sc(t);return a.length?(d.mode==='sum'?a.reduce((x,y)=>x+y,0):Math.max(...a)):null};
+const tot=(t,d)=>{const a=sc(t);return a.length?(Math.max(...a)):null};
 function cmp(a,b,d){let z=tot(b,d)-tot(a,d);if(z||d.tie!=='second')return z;const x=sc(a).sort((p,q)=>q-p),y=sc(b).sort((p,q)=>q-p);for(let i=0;i<2;i++){z=(y[i]??-1)-(x[i]??-1);if(z)return z}return 0}
 function ranks(d,g){const a=d.teams.filter(t=>t.division===g&&tot(t,d)!==null).sort((p,q)=>cmp(p,q,d));let r=0;return a.map((t,i)=>{if(!i||cmp(a[i-1],t,d))r=i+1;return{t,r:t.manual||r,n:tot(t,d)}}).sort((p,q)=>p.r-q.r)}
 const ord=d=>[...d.teams].sort((a,b)=>String(a.match).localeCompare(String(b.match),'ja',{numeric:true}));
@@ -574,7 +570,7 @@ const tbl=(h,rows)=>'<table><thead><tr>'+h.map(x=>'<th>'+esc(x)+'</th>').join(''
 const mmss=n=>String(Math.floor(n/60)).padStart(2,'0')+':'+String(n%60).padStart(2,'0');
 const left=t=>t.end?Math.max(0,Math.ceil((t.end-Date.now())/1000)):t.left;
 function ytEmbed(u){try{const x=new URL(u);if(x.protocol!=='https:')return '';let id='';if(x.hostname==='youtu.be')id=x.pathname.split('/')[1];else if(['youtube.com','www.youtube.com','m.youtube.com','www.youtube-nocookie.com','youtube-nocookie.com'].includes(x.hostname)){if(x.pathname==='/watch')id=x.searchParams.get('v');else if(/^\/(live|embed|shorts)\//.test(x.pathname))id=x.pathname.split('/')[2];}return /^[\w-]{11}$/.test(id||'')?id:''}catch(e){return ''}}
-function divisionRankHtml(d){const gs=[...new Set(d.teams.map(t=>t.division))];return gs.map(g=>{const r=ranks(d,g);return'<h3>'+esc(g)+'</h3>'+(r.length?tbl(['順位','チーム','第1','第2','集計'],r.map(({t,r,n})=>[r,t.teamName,t.score1??'—',t.score2??'—',n].map(esc))):'<p class="muted">未採点</p>')}).join('')||'<p class="muted">大会当日に掲載予定です。</p>';}
+function divisionRankHtml(d){const gs=[...new Set(d.teams.map(t=>t.division))];return gs.map(g=>{const r=ranks(d,g);return'<h3>'+esc(g)+'</h3>'+(r.length?tbl(['順位','チーム','第1','第2','最高得点'],r.map(({t,r,n})=>[r,t.teamName,t.score1??'—',t.score2??'—',n].map(esc))):'<p class="muted">未採点</p>')}).join('')||'<p class="muted">大会当日に掲載予定です。</p>';}
 function overallRanks(d){
  const scored=d.teams.filter(t=>tot(t,d)!==null).sort((a,b)=>cmp(a,b,d));let r=0;
  return scored.map((t,i)=>{if(!i||cmp(scored[i-1],t,d))r=i+1;return {t,r,n:tot(t,d)}}).concat(d.teams.filter(t=>tot(t,d)===null).map(t=>({t,r:null,n:null})));
@@ -585,7 +581,7 @@ function overallRankHtml(d){
  if(!rows.length)return heading+'<p class="muted">大会当日に掲載予定です。</p>';
  const cell=(cls,v)=>'<div class="overall-cell '+cls+'">'+v+'</div>';
  const score=v=>v===null||v===undefined||v===''||!Number.isFinite(+v)?'—':esc(v)+'点';
- return heading+'<div class="overall-list"><div class="overall-head">'+['順位','チーム名','部門名','第1競技','第2競技','総合点'].map(x=>'<div>'+x+'</div>').join('')+'</div>'+rows.map(({t,r,n})=>'<div class="overall-row" data-rank="'+(r===null?'pending':r)+'">'+cell('overall-place',r===null?'—':(['','🥇','🥈','🥉'][r]||'')+r+'位')+cell('overall-name',esc(t.teamName))+cell('overall-division',esc(t.division))+cell('overall-score','<span class="overall-label">第1競技</span>'+score(t.score1))+cell('overall-score','<span class="overall-label">第2競技</span>'+score(t.score2))+cell('overall-total','<span class="overall-label">総合点</span>'+(n===null?'未採点':score(n)))+'</div>').join('')+'</div>';
+ return heading+'<div class="overall-list"><div class="overall-head">'+['順位','チーム名','部門名','第1競技','第2競技','最高得点'].map(x=>'<div>'+x+'</div>').join('')+'</div>'+rows.map(({t,r,n})=>'<div class="overall-row" data-rank="'+(r===null?'pending':r)+'">'+cell('overall-place',r===null?'—':(['','🥇','🥈','🥉'][r]||'')+r+'位')+cell('overall-name',esc(t.teamName))+cell('overall-division',esc(t.division))+cell('overall-score','<span class="overall-label">第1競技</span>'+score(t.score1))+cell('overall-score','<span class="overall-label">第2競技</span>'+score(t.score2))+cell('overall-total','<span class="overall-label">最高得点</span>'+(n===null?'未採点':score(n)))+'</div>').join('')+'</div>';
 }
 /* ---- public render ---- */
 function setDay(n){resetForm();draft=null;$('orderPreview').hidden=true;day=n;$('d0').className=n?'':'on';$('d1').className=n?'on':'';$('editDay').value=n;renderAll();if(!$('admin').hidden)adminRender()}
@@ -621,7 +617,7 @@ if(id){
 else{try{const u=new URL(d.video);if(u.protocol==='https:'){const a=document.createElement('a');a.className='btn';a.href=u.href;a.target='_blank';a.rel='noopener';a.textContent='配信を見る ↗';v.replaceChildren(a)}}catch(e){}}
 tick()}
 function tick(){const n=left(D().timer);for(const id of['pTimer','aTimer']){const e=$(id);e.textContent=mmss(n);e.classList.toggle('low',n>0&&n<=10)}
-const today=jstDate();const days=Math.round((Date.parse('2026-12-26')-Date.parse(today))/864e5);$('cd').textContent=days>0?'開催まで あと'+days+'日':today==='2026-12-26'?'本日開催！ クラブ大会 ／ 明日は合同大会':today==='2026-12-27'?'本日開催！ 合同大会・大会最終日':'THANK YOU！ ご参加ありがとうございました';}
+const today=jstDate();const days=Math.round((Date.parse('2026-12-26')-Date.parse(today))/864e5);$('cd').textContent=days>0?'開催まで あと'+days+'日':today==='2026-12-26'?'本日開催！ クラブ大会 ／ 明日はロボット教室合同大会':today==='2026-12-27'?'本日開催！ ロボット教室合同大会・大会最終日':'THANK YOU！ ご参加ありがとうございました';}
 setInterval(tick,250);$('q').oninput=renderAll;
 /* ---- admin ---- */
 function resetForm(){$('tf').reset();$('f_idx').value=''}
@@ -632,11 +628,11 @@ if(i!==''){Object.assign(t,{uid:D().teams[+i].uid,from:D().teams[+i].from});logS
 function logScore(o,n){const a=[o.score1,o.score2].map(x=>x??'—').join('/'),b=[n.score1,n.score2].map(x=>x??'—').join('/');if(a!==b)D().history.push({at:new Date().toLocaleString('ja-JP'),name:n.teamName,before:a,after:b})}
 $('adminTeams').onclick=e=>{const b=e.target,d=D();if(b.dataset.e!==undefined){const t=d.teams[+b.dataset.e];$('f_idx').value=b.dataset.e;for(const[k,f]of Object.entries(ff))$('f_'+k).value=t[f]??(f==='memberVisibility'?'private':'');$('tf').scrollIntoView({behavior:'smooth'})}
 if(b.dataset.d!==undefined&&confirm('削除しますか？')){d.teams.splice(+b.dataset.d,1);resetForm();persist()}};
-function adminRender(){syncProfileAdmin();const d=D();$('e_now').value=d.now;$('e_next').value=d.next;$('e_notice').value=d.notice;$('e_video').value=d.video;$('e_mode').value=d.mode;$('e_tie').value=d.tie;$('e_prog').value=d.program.map(r=>r.join(', ')).join('\n');
+function adminRender(){syncProfileAdmin();const d=D();$('e_now').value=d.now;$('e_next').value=d.next;$('e_notice').value=d.notice;$('e_video').value=d.video;$('e_mode').value='max';$('e_tie').value=d.tie;$('e_prog').value=d.program.map(r=>r.join(', ')).join('\n');
 $('adminTeams').innerHTML=d.teams.length?'<div class="admincards">'+d.teams.map((t,i)=>'<div class="matchrow"><h3>'+esc(t.teamName)+'</h3><small>'+esc(t.division)+' ／ 試合 '+esc(t.match||'未定')+'</small><p style="white-space:pre-line;margin:6px 0">'+esc(t.members||'メンバー未登録')+'</p><p>第1 '+esc(t.score1??'—')+' ／ 第2 '+esc(t.score2??'—')+'</p><div class="actions"><button class="sec" data-e="'+i+'">編集</button><button class="del" data-d="'+i+'">削除</button></div></div>').join('')+'</div>':'チームは未登録です。';
 $('top_div').innerHTML=[...new Set(d.teams.map(t=>t.division))].map(g=>'<option>'+esc(g)+'</option>').join('');
 $('hist').innerHTML=tbl(['日時','チーム','変更前','変更後'],[...d.history].reverse().map(h=>[h.at,h.name,h.before,h.after].map(esc)));$('adminRank').innerHTML=divisionRankHtml(d);renderMatches()}
-function saveInfo(){const d=D();d.now=$('e_now').value;d.next=$('e_next').value;d.notice=$('e_notice').value;d.video=$('e_video').value.trim();d.mode=$('e_mode').value;d.tie=$('e_tie').value;persist()}
+function saveInfo(){const d=D();d.now=$('e_now').value;d.next=$('e_next').value;d.notice=$('e_notice').value;d.video=$('e_video').value.trim();d.mode='max';d.tie=$('e_tie').value;persist()}
 function saveProg(){D().program=$('e_prog').value.split('\n').filter(x=>x.trim()).map(x=>{const k=x.indexOf(',');return k<0?[x.trim(),'']:[x.slice(0,k).trim(),x.slice(k+1).trim()]});persist()}
 let draft=null, draftSecondStart="";
 function groups(d=D()){const m=new Map();for(const t of d.teams.filter(t=>String(t.match??'').trim()).sort((a,b)=>(a.start||'99:99').localeCompare(b.start||'99:99')||String(a.match).localeCompare(String(b.match),'ja',{numeric:true}))){const key=t.start||'未定:'+t.match;if(!m.has(key))m.set(key,[]);m.get(key).push(t)}return [...m.values()]}
@@ -665,7 +661,7 @@ const csv=r=>r.map(x=>x.map(v=>'"'+String(v??'').replace(/"/g,'""').replace(/^[=
 function parse(s){const R=[];let r=[],v='',q=false;s=s.replace(/^\ufeff/,'');for(let i=0;i<s.length;i++){const c=s[i];if(c==='"'){if(q&&s[i+1]==='"'){v+='"';i++}else q=!q}else if(!q&&(c===','||c==='\n'||c==='\r')){r.push(v);v='';if(c!==','){R.push(r);r=[];if(c==='\r'&&s[i+1]==='\n')i++}}else v+=c}if(v||r.length){r.push(v);R.push(r)}return R}
 function dl(name,text){toast(name+' のダウンロードを開始しました');
 const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\ufeff'+text],{type:'text/plain'}));a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)}
-const resultCsv=()=>csv([['部門','順位','チーム','第1','第2','集計点'],...[...new Set(D().teams.map(t=>t.division))].flatMap(g=>ranks(D(),g).map(({t,r,n})=>[g,r,t.teamName,t.score1,t.score2,n]))]);
+const resultCsv=()=>csv([['部門','順位','チーム','第1','第2','最高得点'],...[...new Set(D().teams.map(t=>t.division))].flatMap(g=>ranks(D(),g).map(({t,r,n})=>[g,r,t.teamName,t.score1,t.score2,n]))]);
 function printResults(){$('pub').hidden=false;$('admin').hidden=true;try{window.print()}finally{route()}}
 $('csvIn').onchange=async e=>{try{const f=e.target.files[0];if(!f)return;const ok=[...$('f_div').options].map(o=>o.value),rows=parse(await f.text()).slice(1).filter(r=>r[0]);
 const list=rows.map(r=>{if(!ok.includes(r[1]))throw Error('部門名がひな形と一致しません: '+r[1]);return{uid:uid(),teamName:r[0],division:r[1],members:(r[2]||'').replace(/\|/g,'\n'),memberVisibility:'private',match:'',start:'',field:'',score1:null,score2:null}});
@@ -740,6 +736,7 @@ $('logout').onclick = function() {
   location.hash = '#menu';
   renderAll();
   route();
+  tournamentLast='';
   loadTournament();
 
   google.script.run
@@ -797,10 +794,11 @@ function drawProfiles(){
     det.addEventListener('toggle',loadPhoto);if(open.has(t.uid)){det.open=true;loadPhoto();}
   }
 }
+function mjNear(id){const el=$(id);if(!el||document.hidden||!el.getClientRects().length)return false;const r=el.getBoundingClientRect();return r.bottom>=-250&&r.top<=innerHeight+250;}
 function refreshProfiles(force=false){
   $('profileD0').classList.toggle('on',day===0);$('profileD1').classList.toggle('on',day===1);
   if(profileDay!==day){profileDay=day;profileItems=[];profileSignature='';profileLast=0;profilePending=true;drawProfiles();}
-  if(!force&&Date.now()-profileLast<15000)return;
+  if(!force&&(!mjNear('teamProfiles')||Date.now()-profileLast<30000))return;
   profileLast=Date.now();const request=++profileRequest,d=day;profilePending=true;
   google.script.run.withSuccessHandler(items=>{if(request!==profileRequest||d!==day)return;profilePending=false;const signature=JSON.stringify(items||[]);if(signature!==profileSignature){profileItems=items||[];profileSignature=signature;drawProfiles();}else if(!profileItems.length)drawProfiles();}).withFailureHandler(()=>{if(request!==profileRequest||d!==day)return;profilePending=false;if(!profileItems.length)$('profileList').textContent='紹介を読み込めませんでした。しばらくしてから再表示してください。';}).listTeamProfiles(d);
 }
@@ -848,6 +846,7 @@ $('profileForm').onsubmit=e=>{
 
 setDay(day);
 route();
+if('IntersectionObserver' in window){new IntersectionObserver(es=>{if(es.some(e=>e.isIntersecting))refreshProfiles();},{rootMargin:'250px'}).observe($('teamProfiles'));}
 </script>
 <script>
 (()=>{if(matchMedia('(prefers-reduced-motion: reduce)').matches)return;
@@ -857,26 +856,20 @@ if('IntersectionObserver' in window){const observer=new IntersectionObserver(ent
 })();
 </script>
 <script>
+let tournamentReading=false,tournamentLast='',pollTimer=null,pollFailures=0;
 function loadTournament() {
-  google.script.run
-    .withSuccessHandler(function(data) {
-      if (data && !canWrite) {
-        S = fix(JSON.parse(data));
-        renderAll();
-      }
-      $('sync').textContent = '共有データ接続中';
-    })
-    .withFailureHandler(function(error) {
-      $('sync').textContent = '接続エラー';
-      console.error(error);
-    })
-    .readTournament();
+  if(document.hidden||canWrite||tournamentReading)return;
+  tournamentReading=true;
+  google.script.run.withSuccessHandler(function(data){
+    tournamentReading=false;pollFailures=0;
+    if(!canWrite&&data&&data!==tournamentLast){try{S=fix(JSON.parse(data));tournamentLast=data;renderAll();}catch(e){console.error(e);$('sync').textContent='データ確認エラー';return;}}
+    if(!canWrite)$('sync').textContent='共有データ接続中';
+    $('mjConnectionHelp').hidden=true;
+  }).withFailureHandler(function(error){tournamentReading=false;pollFailures++;if(!canWrite){$('sync').textContent=tournamentLast?'更新失敗・前回データ':'接続エラー';$('mjConnectionHelp').hidden=false;}console.error(error);}).readTournament();
 }
-
-window.addEventListener('load', function() {
-  loadTournament();
-  setInterval(loadTournament, 5000);
-});
+function scheduleTournament(){clearTimeout(pollTimer);pollTimer=setTimeout(()=>{loadTournament();scheduleTournament();},(pollFailures?Math.min(60000,15000*Math.pow(2,Math.min(2,pollFailures))):15000)+Math.random()*5000);}
+window.addEventListener('load',()=>{setTimeout(loadTournament,Math.random()*1200);scheduleTournament();});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden){loadTournament();scheduleTournament();}});
 </script>
 <dialog id="galEdit" style="width:min(560px,94vw);max-height:90vh;overflow:auto;background:white;color:#142033;border:1px solid #a68aff;border-radius:12px;color-scheme:light"><form id="galEditForm"><div class="galFormHead"><h3>投稿を編集する</h3><button type="button" class="sec" id="galEditClose">× 閉じる</button></div><label>チーム名<select id="galEditTeam" required></select></label><label>カテゴリー<select id="galEditCat"><option>マシン</option><option>練習風景</option><option>競技</option><option>会場</option><option>表彰式</option><option>その他</option></select></label><label>コメント<textarea id="galEditComment" rows="3" maxlength="200"></textarea></label><label>写真を変更（任意）<input type="file" id="galEditFile" accept="image/*"></label><label class="galCheck"><input type="checkbox" id="galEditAgree"> 新しい写真の公開許可を確認しました。</label><p id="galEditStatus" role="status"></p><div class="actions"><button type="button" class="sec" id="galEditCancel">キャンセル</button><button id="galEditSave">変更を保存する</button></div></form></dialog><style>#galEdit input,#galEdit select,#galEdit textarea{background:#fff;color:#142033;border-color:#8794aa}#galEdit label{color:#394b61}#galEdit .sec{background:#e7eef7;color:#183b70!important}#galEdit::backdrop{background:#000b}.galOwnActions{display:flex;flex-wrap:wrap;gap:5px;margin-top:8px}.galOwnActions button{font-size:14px;flex:1 1 65px;padding:6px;color:#2459a6!important;background:#eef4fc!important}.galOwnActions button.del{color:#a52b43!important;background:#fff0f1!important}</style><dialog id="galZoom"><button id="galZoomClose" class="sec">閉じる</button><img id="galZoomImg" alt="投稿写真の拡大"></dialog>
 <script>
@@ -919,14 +912,16 @@ function reactionKey(){
 function reactionPaint(group,r){for(const b of group.querySelectorAll('button')){const heart=b.dataset.kind==='heart',on=heart?r.hearted:r.liked;b.setAttribute('aria-pressed',String(!!on));b.textContent=(heart?'❤️ ':'👍 ')+String(heart?r.hearts||0:r.likes||0);}}
 function reactionControls(m){const group=document.createElement('div');group.className='galReact';group.dataset.post=m.id;const msg=document.createElement('small');msg.className='reactionMsg';msg.setAttribute('role','status');for(const type of ['like','heart']){const b=document.createElement('button');b.type='button';b.dataset.kind=type;b.setAttribute('aria-label',type==='like'?'いいね':'応援');b.onclick=async()=>{if(reactionPending.has(m.id))return;const key=reactionKey();if(!key){msg.textContent='識別キーを作成できません。SafariまたはChromeで開き直してください。';return;}const on=b.getAttribute('aria-pressed')!=='true';reactionPending.add(m.id);group.querySelectorAll('button').forEach(x=>x.disabled=true);msg.textContent='';try{const r=await call('gallerySetReaction',m.id,key,type,on);gSeq++;reactionPaint(group,r);}catch(e){msg.textContent=err(e);}finally{reactionPending.delete(m.id);group.querySelectorAll('button').forEach(x=>x.disabled=false);refresh(true);}};group.append(b);}group.append(msg);reactionPaint(group,m.reactions||{});return group;}
 
+let photoActive=0;const photoQueue=[];function queuePhoto(task){return new Promise((resolve,reject)=>{photoQueue.push({task,resolve,reject});pumpPhotos();});}function pumpPhotos(){while(photoActive<2&&photoQueue.length){const p=photoQueue.shift();photoActive++;Promise.resolve().then(p.task).then(p.resolve,p.reject).finally(()=>{photoActive--;pumpPhotos();});}}
 function card(m,admin){const box=document.createElement('article');box.className='galCard';const photo=document.createElement('button');photo.type='button';photo.className='galPhoto';photo.textContent='写真を読み込む';box.append(photo);const copy=document.createElement('div');copy.className='galCopy';const c=document.createElement('b');c.className='galCat';c.textContent=m.category;const p=document.createElement('p');p.textContent=m.comment||'';const team=document.createElement('strong');team.textContent=m.teamName;const t=document.createElement('small');t.textContent=time(m.time);copy.append(c,p,team,t);box.append(copy);
-let loaded=false;const load=async()=>{if(loaded||!box.isConnected)return;loaded=true;try{const s=await call('galleryPhoto',m.id,admin?adminToken:'');if(!box.isConnected||(admin&&!canWrite))return;if(!photoOK(s)){photo.textContent='表示できません';return;}const img=document.createElement('img');img.src=s;img.alt='投稿写真';photo.replaceChildren(img);photo.onclick=()=>{const d=$('galZoom');$('galZoomImg').src=s;d.showModal();};}catch(e){loaded=false;photo.textContent='再読み込み';}};photo.onclick=load;if('IntersectionObserver'in window){const ob=new IntersectionObserver(es=>{if(es.some(e=>e.isIntersecting)){ob.disconnect();load();}});ob.observe(box);}else setTimeout(load,0);
+let loaded=false;const load=async()=>{if(loaded||!box.isConnected)return;loaded=true;try{const s=await queuePhoto(()=>{if(!box.isConnected||(admin&&!canWrite))return '';return call('galleryPhoto',m.id,admin?adminToken:'');});if(!box.isConnected||(admin&&!canWrite))return;if(!photoOK(s)){photo.textContent='表示できません';return;}const img=document.createElement('img');img.src=s;img.alt='投稿写真';photo.replaceChildren(img);photo.onclick=()=>{const d=$('galZoom');$('galZoomImg').src=s;d.showModal();};}catch(e){loaded=false;photo.textContent='再読み込み';}};photo.onclick=load;if('IntersectionObserver'in window){const ob=new IntersectionObserver(es=>{if(es.some(e=>e.isIntersecting)){ob.disconnect();load();}});ob.observe(box);}else setTimeout(load,0);
 if(admin){const state=document.createElement('b');state.textContent=m.state==='public'?'公開中':'非公開';copy.append(state);const actions=document.createElement('div');actions.className='actions';for(const [label,next] of [[m.state==='public'?'公開を停止':'再公開',m.state==='public'?'hidden':'public'],['削除','deleted']]){const b=document.createElement('button');b.type='button';b.className=next==='deleted'?'del':'sec';b.textContent=label;b.onclick=async()=>{if(!canWrite||!confirm(label+'しますか？'))return;b.disabled=true;try{await call('galleryModerate',m.id,next,adminToken);aSig=gSig='';refresh(true);}catch(e){$('galAdminStatus').dataset.state='unknown';$('galAdminStatus').textContent=err(e);b.disabled=false;}};actions.append(b);}copy.append(actions);}
 if(admin||m.owned){const actions=document.createElement('div');actions.className='galOwnActions';if(!admin){const own=document.createElement('b');own.textContent=m.state==='hidden'?'自分の投稿（非公開）':'自分の投稿';own.style.color='#2459a6';copy.append(own);}const edit=document.createElement('button');edit.type='button';edit.textContent='編集する';edit.onclick=()=>editPost(m,admin);actions.append(edit);if(!admin){const del=document.createElement('button');del.type='button';del.className='del';del.textContent='削除する';del.onclick=async()=>{if(!confirm('自分の投稿を削除しますか？'))return;del.disabled=true;try{await call('galleryEditOwned',m.id,ownerKey(),'',{version:m.version,remove:true});gSig='';refresh(true);}catch(e){alert(err(e));del.disabled=false;}};actions.append(del);}copy.append(actions);}
 if(!admin&&m.state==='public')copy.append(reactionControls(m));
 return box;}
 function display(data,admin){const list=$(admin?'galAdminList':'galList'),page=admin?aPage:gPage,filter=admin?'すべて':$('galFilter').value;const sig=JSON.stringify([day,page,filter,data.items.map(({reactions,...m})=>m)]);if((admin?aSig:gSig)!==sig){if(admin)aSig=sig;else gSig=sig;list.replaceChildren();const rows=data.items.filter(m=>filter==='すべて'||m.category===filter);rows.forEach(m=>list.append(card(m,admin)));if(!rows.length)list.textContent=!admin&&mine?'このブラウザから投稿した写真はありません。':'このページに写真はありません。';}if(!admin){const byId=new Map(data.items.map(m=>[m.id,m.reactions||{}]));list.querySelectorAll('.galReact').forEach(g=>{if(!reactionPending.has(g.dataset.post)&&byId.has(g.dataset.post))reactionPaint(g,byId.get(g.dataset.post));});}$(admin?'galAdminPage':'galPage').textContent=(page+1)+' / '+Math.max(1,Math.ceil(data.total/24));$(admin?'galAdminPrev':'galPrev').disabled=page===0;$(admin?'galAdminNext':'galNext').disabled=(page+1)*24>=data.total;}
-async function refresh(force=false){if(gDay!==day){gDay=day;gPage=aPage=0;gSig=aSig='';$('galList').replaceChildren();$('galAdminList').replaceChildren();$('galForm').reset();$('galForm').hidden=true;syncGalForm();$('galPostResult').textContent='';$('galZoom').close();}teams();$('galD0').classList.toggle('on',day===0);$('galD1').classList.toggle('on',day===1);const d=day;
+let galLast=0;
+async function refresh(force=false){if(document.hidden||(!force&&!mjNear(canWrite?'galleryAdmin':'gallery')))return;if(!force&&Date.now()-galLast<30000)return;galLast=Date.now();if(gDay!==day){gDay=day;gPage=aPage=0;gSig=aSig='';$('galList').replaceChildren();$('galAdminList').replaceChildren();$('galForm').reset();$('galForm').hidden=true;syncGalForm();$('galPostResult').textContent='';$('galZoom').close();}teams();$('galD0').classList.toggle('on',day===0);$('galD1').classList.toggle('on',day===1);const d=day;
 if(!canWrite&&wasAdmin){aSeq++;aSig='';aOpen=null;$('galAdminList').replaceChildren();$('galZoom').close();}wasAdmin=canWrite;
 if(!canWrite){const seq=++gSeq;try{const data=await call('galleryReactionList',d,gPage,'',ownerKey(),mine,$('galFilter').value,reactionKey());if(seq!==gSeq||d!==day||canWrite)return;reception(data.open);display(data,false);$('galMsg').textContent='';}catch(e){if(seq===gSeq){reception(false,true);$('galMsg').textContent=err(e);}}}
 else{const seq=++aSeq,token=adminToken;try{const data=await call('galleryOwnedList',d,aPage,token,'',false,'すべて');if(seq!==aSeq||d!==day||!canWrite||token!==adminToken)return;aOpen=data.open;$('galAdminOpen').disabled=false;$('galAdminOpen').textContent=aOpen?'投稿受付を停止する':'投稿受付を開始する';$('galAdminOpen').className=aOpen?'del':'';display(data,true);$('galAdminStatus').dataset.state=aOpen?'open':'closed';$('galAdminStatus').textContent=aOpen?'● 投稿受付中':'● 投稿受付停止中';}catch(e){if(seq===aSeq){$('galAdminStatus').dataset.state='unknown';$('galAdminStatus').textContent=err(e);}}}}
@@ -955,7 +950,7 @@ $('galToggle').onclick=()=>{if(gBusy)return;if(!$('galForm').hidden){closeGalFor
 $('galAdminOpen').onclick=async()=>{if(!canWrite||aOpen===null)return;const b=$('galAdminOpen');b.disabled=true;try{await call('gallerySetOpen',!aOpen,adminToken);refresh(true);}catch(e){$('galAdminStatus').dataset.state='unknown';$('galAdminStatus').textContent=err(e);b.disabled=false;}};
 $('galForm').onsubmit=async e=>{e.preventDefault();if(gBusy||!gOpen)return;const files=[...$('galFiles').files];if(files.length<1||files.length>5){$('galStatus').textContent='写真は1〜5枚選択してください。';return;}if(!confirm('写真をすぐに一般公開しますか？'))return;const input={day,uid:$('galTeam').value,category:$('galCat').value,comment:$('galComment').value,agree:$('galAgree').checked,photos:[]};gBusy=true;reception(gOpen);$('galStatus').textContent='画像を準備中…';try{for(const f of files)input.photos.push(await compress(f));$('galStatus').textContent='投稿中…';const key=ownerKey(true);if(!key)throw Error('ブラウザの保存機能を有効にしてください。');const count=await call('galleryPostOwned',input,key);$('galForm').reset();$('galStatus').textContent='';$('galForm').hidden=true;$('galPostResult').textContent=count+'枚を公開しました。';gPage=0;gSig='';}catch(e){$('galStatus').textContent=err(e);}finally{gBusy=false;reception(gOpen);refresh(true);}};
 $('galZoomClose').onclick=()=>$('galZoom').close();$('galZoom').addEventListener('close',()=>$('galZoomImg').removeAttribute('src'));
-$('d0').addEventListener('click',()=>refresh(true));$('d1').addEventListener('click',()=>refresh(true));$('galD0').addEventListener('click',()=>refresh(true));$('galD1').addEventListener('click',()=>refresh(true));$('editDay').addEventListener('change',()=>refresh(true));window.addEventListener('hashchange',()=>refresh(true));setInterval(()=>{if(day!==gDay||canWrite!==wasAdmin)refresh(true);},1000);setInterval(()=>{if(!document.hidden)refresh();},15000);refresh();
+$('d0').addEventListener('click',()=>refresh(true));$('d1').addEventListener('click',()=>refresh(true));$('galD0').addEventListener('click',()=>refresh(true));$('galD1').addEventListener('click',()=>refresh(true));$('editDay').addEventListener('change',()=>refresh(true));window.addEventListener('hashchange',()=>refresh(true));setInterval(()=>{if((day!==gDay||canWrite!==wasAdmin)&&mjNear(canWrite?'galleryAdmin':'gallery'))refresh(true);},1000);setInterval(()=>{if(!document.hidden)refresh();},30000+Math.floor(Math.random()*5000));if('IntersectionObserver' in window){const observer=new IntersectionObserver(es=>{if(es.some(e=>e.isIntersecting))refresh();},{rootMargin:'250px'});observer.observe($('gallery'));observer.observe($('galleryAdmin'));}else{window.addEventListener('scroll',()=>refresh(),{passive:true});}refresh();
 })();
 
 </script>
@@ -966,9 +961,10 @@ function reading(v){if(!['normal','large','xlarge'].includes(v))v='normal';pub.d
 let saved='normal';try{saved=localStorage.getItem('mj2026-reading')||'normal'}catch(_){}reading(saved);choices.forEach(b=>b.onclick=()=>reading(b.dataset.readingChoice));
 const groups=[['すべて',Array.from({length:31},(_,i)=>i+1)],['共通・配置',[1,2,3,4,5,6,7,8]],['ロボット教室',[9,10,11,12,28]],['ロボットクラブ（小学生）',[6,7,13,14,15,16,17,18,29]],['ロボットクラブ（中学生）',[6,8,19,20,21,22,23,24,30]],['参考・採点表',[25,26,27,28,29,30,31]]];
 const titles=['表紙','はじめに','競技フィールド','競技オブジェクト','教室の配置','クラブの配置','食べ残しブロック','ランダム','食物を運ぶ','ゴミ箱のフタ','噴水','ゴール','食物を運ぶ','食べ残し','ゴミ箱のフタ','噴水','ゴール','クラブルール加点','食物を運ぶ','ゴミ箱のフタ','食べ残し','ゴミ箱の蓋','噴水','ゴール','食物オブジェクト','噴水','ゴミ箱','教室採点表','クラブ小学生採点表','中学生採点表','大学生採点表'];
+const RULE_ASSET_BASE='https://ueda-h-il-40hs-commits.github.io/miyajima-robocon-2026/';
 const stage=e('ruleStage'),img=e('ruleImage'),viewer=e('ruleViewer'),select=e('ruleSelect'),cache=new Map();let group=0,index=0,zoom=100,opened=false,request=0,full=false;
 const call=(name,...args)=>new Promise((resolve,reject)=>{if(!window.google?.script?.run){reject(Error('公開サイトで開いてください。'));return}google.script.run.withSuccessHandler(resolve).withFailureHandler(reject)[name](...args)});
-async function pageData(n){if(cache.has(n))return cache.get(n);const src=await call('readRuleSlide',n);if(typeof src!=='string'||!src.startsWith('data:image/jpeg;base64,'))throw Error('画像を読み込めません。');cache.set(n,src);return src;}
+async function pageData(n){if(cache.has(n))return cache.get(n);const url=RULE_ASSET_BASE+'rules-20261212/'+String(n).padStart(2,'0')+'.jpg';try{await new Promise((resolve,reject)=>{const p=new Image();p.onload=resolve;p.onerror=reject;p.src=url;});cache.set(n,url);return url;}catch(_){const src=await call('readRuleSlide',n);if(typeof src!=='string'||!src.startsWith('data:image/jpeg;base64,'))throw Error('画像を読み込めません。');cache.set(n,src);return src;}}
 // Ver.4.6.1: 100% = fit entire slide, 50–300% relative to fit.
 function sizeRuleImage(){if(img.hidden||!img.naturalWidth||!img.naturalHeight||!stage.clientWidth||!stage.clientHeight)return;const fit=Math.min(stage.clientWidth,img.naturalWidth*stage.clientHeight/img.naturalHeight);img.style.width=Math.floor(fit*zoom/100)+'px';}
 function setZoom(v){zoom=Math.min(300,Math.max(50,v));sizeRuleImage();e('ruleFit').textContent=zoom+'%｜全体表示';e('ruleMinus').disabled=img.hidden||zoom===50;e('rulePlus').disabled=img.hidden||zoom===300;if(zoom<=100){stage.scrollTop=0;stage.scrollLeft=0}}
@@ -984,7 +980,7 @@ e('ruleFull').onclick=()=>expand(!full);document.addEventListener('keydown',ev=>
 let pinch=null;const dist=ts=>Math.hypot(ts[0].clientX-ts[1].clientX,ts[0].clientY-ts[1].clientY);stage.addEventListener('touchstart',ev=>{if(ev.touches.length===2&&!img.hidden){const r=stage.getBoundingClientRect(),x=(ev.touches[0].clientX+ev.touches[1].clientX)/2-r.left,y=(ev.touches[0].clientY+ev.touches[1].clientY)/2-r.top;pinch={distance:dist(ev.touches),zoom,x,y,left:stage.scrollLeft,top:stage.scrollTop};ev.preventDefault()}},{passive:false});stage.addEventListener('touchmove',ev=>{if(!pinch||ev.touches.length!==2)return;ev.preventDefault();const old=pinch.zoom;setZoom(Math.round(old*dist(ev.touches)/Math.max(1,pinch.distance)));const ratio=zoom/old;stage.scrollLeft=(pinch.left+pinch.x)*ratio-pinch.x;stage.scrollTop=(pinch.top+pinch.y)*ratio-pinch.y},{passive:false});stage.addEventListener('touchend',()=>pinch=null,{passive:true});stage.addEventListener('touchcancel',()=>pinch=null,{passive:true});let touch=null;stage.addEventListener('touchstart',ev=>{touch=ev.touches.length===1&&zoom<=100?{x:ev.touches[0].clientX,y:ev.touches[0].clientY}:null},{passive:true});stage.addEventListener('touchmove',ev=>{if(ev.touches.length!==1)touch=null},{passive:true});stage.addEventListener('touchend',ev=>{if(!touch||zoom>100||ev.touches.length){touch=null;return}const p=ev.changedTouches[0],dx=p.clientX-touch.x,dy=p.clientY-touch.y;touch=null;if(Math.abs(dx)>65&&Math.abs(dx)>Math.abs(dy)*1.6)move(dx<0?1:-1)},{passive:true});stage.addEventListener('touchcancel',()=>touch=null,{passive:true});
 // JPEG画像をそのまま使うPDF。ページの内容や得点は書き換えない。
 async function makePdf(){const data=await call('readAllRuleSlides');if(!Array.isArray(data)||data.length!==31)throw Error('ページ数エラー');const enc=new TextEncoder(),parts=[],offsets=[0];let pos=0;const put=s=>{const b=typeof s==='string'?enc.encode(s):s;parts.push(b);pos+=b.length};const obj=(n,head,bytes)=>{offsets[n]=pos;put(`${n} 0 obj\n${head}`);if(bytes){put('\nstream\n');put(bytes);put('\nendstream')}put('\nendobj\n')};put('%PDF-1.4\n');obj(1,'<< /Type /Catalog /Pages 2 0 R >>');obj(2,`<< /Type /Pages /Count 31 /Kids [${data.map((_,i)=>`${3+i*3} 0 R`).join(' ')}] >>`);for(let i=0;i<data.length;i++){const src=data[i];if(!src.startsWith('data:image/jpeg;base64,'))throw Error('画像形式エラー');const bin=atob(src.split(',')[1]),b=Uint8Array.from(bin,c=>c.charCodeAt(0));const n=3+i*3,cmd='q 960 0 0 540 0 0 cm /Im0 Do Q\n';obj(n,`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 960 540] /Resources << /XObject << /Im0 ${n+1} 0 R >> >> /Contents ${n+2} 0 R >>`);obj(n+1,`<< /Type /XObject /Subtype /Image /Width 1920 /Height 1080 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${b.length} >>`,b);obj(n+2,`<< /Length ${enc.encode(cmd).length} >>`,enc.encode(cmd));}const x=pos;put(`xref\n0 ${offsets.length}\n0000000000 65535 f \n`);for(let i=1;i<offsets.length;i++)put(String(offsets[i]).padStart(10,'0')+' 00000 n \n');put(`trailer\n<< /Size ${offsets.length} /Root 1 0 R >>\nstartxref\n${x}\n%%EOF`);return new Blob(parts,{type:'application/pdf'})}
-let pdfUrl='';e('rulePdf').onclick=async()=>{const b=e('rulePdf'),status=e('rulePdfStatus');b.disabled=true;status.textContent='PDFを準備中…';try{if(!pdfUrl)pdfUrl=URL.createObjectURL(await makePdf());const a=document.createElement('a');a.href=pdfUrl;a.download='Miyajima_Robocon_2026_Rules.pdf';a.textContent='PDFを保存する';a.className='btn';status.replaceChildren(a);a.click()}catch(_){status.textContent='PDFの準備に失敗しました。再度お試しください。'}finally{b.disabled=false}};
+e('rulePdf').onclick=()=>{const a=document.createElement('a');a.href=RULE_ASSET_BASE+'rules-20261212/rulebook.pdf';a.target='_blank';a.rel='noopener';a.textContent='PDFを開く・保存する';a.className='btn';e('rulePdfStatus').replaceChildren(a);a.click();};
 })();
 </script>
 <script id="mobile-fixed-nav-script-v48">
@@ -1007,7 +1003,3 @@ let pdfUrl='';e('rulePdf').onclick=async()=>{const b=e('rulePdf'),status=e('rule
 </script>
 </body>
 </html>
-
-
-
-回答が完了しました
