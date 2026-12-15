@@ -382,6 +382,8 @@ body{background:#101426!important;color:#fff!important}header{background:#101426
 }
 @media print{#mjHeaderAdmin{display:none!important}}
 </style>
+
+<style id="manual-time-ranking">#pub #rank .rank-time{display:block;font-size:calc(14px + var(--reading-extra));line-height:1.5;font-weight:700;white-space:nowrap;font-variant-numeric:tabular-nums}#pub #rank .overall-total .rank-time{color:#fff}#admin #adminRank{overflow-x:auto}#admin #adminRank table{min-width:700px}@media print{#pub #rank .overall-total .rank-time{color:#000}}</style>
 <script>
 (()=>{
 'use strict';
@@ -476,8 +478,8 @@ window.google=window.google||{};window.google.script=window.google.script||{};Ob
 <label>メンバー氏名の公開<select id="f_vis"><option value="private">非公開（初期）</option><option value="public">公開（同意確認後）</option></select></label>
 <label>部門<select id="f_div"><option>ロボット教室 小学生</option><option>ロボットクラブ 小学生</option><option>ロボットクラブ 中高生</option><option>その他</option></select></label>
 <label>試合順<input id="f_match"></label><label>開始<input id="f_start" type="time"></label><label>フィールド<input id="f_field"></label>
-<label>第1得点<input id="f_s1" type="number" min="0"></label><label>第2得点<input id="f_s2" type="number" min="0"></label>
-<label>順位の手動指定<input id="f_man" type="number" min="1"></label></div>
+<label>第1得点<input id="f_s1" type="number" min="0"></label><div><label>第1競技タイム（手入力）</label><div class="fields"><label>分<input id="f_t1m" type="number" min="0" max="999" step="1" inputmode="numeric" placeholder="未計測"></label><label>秒<input id="f_t1s" type="number" min="0" max="59" step="1" inputmode="numeric" placeholder="未計測"></label></div></div><label>第2得点<input id="f_s2" type="number" min="0"></label><div><label>第2競技タイム（手入力）</label><div class="fields"><label>分<input id="f_t2m" type="number" min="0" max="999" step="1" inputmode="numeric" placeholder="未計測"></label><label>秒<input id="f_t2s" type="number" min="0" max="59" step="1" inputmode="numeric" placeholder="未計測"></label></div></div>
+<p class="muted">順位は最高得点、同点時は採用タイムの短い順で自動決定します。両方空欄で未計測。分・秒の片方だけの入力は不可。</p></div>
 <input type="hidden" id="f_idx"><button>保存</button><button type="button" class="sec" onclick="resetForm()">新規に戻る</button></form>
 <div id="adminTeams" class="scroll"></div></div>
 
@@ -485,7 +487,7 @@ window.google=window.google||{};window.google.script=window.google.script||{};Ob
 <div class="panel"><h2>速報・お知らせ・配信</h2><label>現在の試合<input id="e_now"></label><label>次の試合<input id="e_next"></label>
 <label>お知らせ<textarea id="e_notice" rows="3"></textarea></label><label>YouTube URL<input id="e_video" type="url" placeholder="https://www.youtube.com/watch?v=..."></label>
 <label>順位の集計方法<select id="e_mode"><option value="max">第1・第2競技の最高得点</option></select></label>
-<label>同点時<select id="e_tie"><option value="equal">同順位</option><option value="second">次に高い得点で比較（仮）</option></select></label>
+<label>同点時<select id="e_tie"><option value="time">最高得点を出した競技のタイムが短い順</option></select></label>
 <button onclick="saveInfo()">保存して反映</button></div>
 
 <div class="panel"><h2>大会プログラム</h2><label>1行「時刻, 内容」<textarea id="e_prog" rows="10"></textarea></label><button onclick="saveProg()">保存</button></div>
@@ -515,7 +517,7 @@ window.google=window.google||{};window.google.script=window.google.script||{};Ob
 <div id="toast" role="status" aria-live="polite" hidden></div><script>
 const $=i=>document.getElementById(i),esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const PROG=[['12:30–12:50','受付・ロボット準備'],['12:50–13:00','参加者集合'],['13:00–13:10','開会式・競技説明'],['13:10–13:30','試走・最終調整'],['13:30–14:15','第1競技'],['14:15–14:25','休憩・調整'],['14:25–15:10','第2競技'],['15:10–15:25','順位決定・予備時間'],['15:25–15:35','得点集計・表彰準備'],['15:35–15:45','表彰式'],['15:45–15:50','閉会式・集合写真']];
-const fresh=()=>({teams:[],now:'競技開始前',next:'準備中',notice:'大会開催に向けて準備中です。最新情報は確定次第更新します。',video:'',mode:'max',tie:'equal',program:PROG.map(r=>[...r]),awards:[],history:[],round:1,round1Cursor:-1,secondStart:'14:25',cursor:-1,timer:{left:120,end:0}});
+const fresh=()=>({teams:[],now:'競技開始前',next:'準備中',notice:'大会開催に向けて準備中です。最新情報は確定次第更新します。',video:'',mode:'max',tie:'time',program:PROG.map(r=>[...r]),awards:[],history:[],round:1,round1Cursor:-1,secondStart:'14:25',cursor:-1,timer:{left:120,end:0}});
 const jstDate=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Tokyo',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
 let S=[fresh(),fresh()],day=jstDate()>='2026-12-27'?1:0,canWrite=false;
 const D=()=>S[day],uid=()=>globalThis.crypto?.randomUUID?crypto.randomUUID():String(Date.now()+Math.random());
@@ -563,25 +565,28 @@ let toastTimer;function toast(m,w=false){const t=$('toast');t.textContent=m;t.cl
 /* ---- helpers ---- */
 const sc=t=>[t.score1,t.score2].filter(x=>x!==null&&x!==''&&x!==undefined&&Number.isFinite(+x)).map(Number);
 const tot=(t,d)=>{const a=sc(t);return a.length?(Math.max(...a)):null};
-function cmp(a,b,d){let z=tot(b,d)-tot(a,d);if(z||d.tie!=='second')return z;const x=sc(a).sort((p,q)=>q-p),y=sc(b).sort((p,q)=>q-p);for(let i=0;i<2;i++){z=(y[i]??-1)-(x[i]??-1);if(z)return z}return 0}
-function ranks(d,g){const a=d.teams.filter(t=>t.division===g&&tot(t,d)!==null).sort((p,q)=>cmp(p,q,d));let r=0;return a.map((t,i)=>{if(!i||cmp(a[i-1],t,d))r=i+1;return{t,r:t.manual||r,n:tot(t,d)}}).sort((p,q)=>p.r-q.r)}
+const validTime=v=>Number.isInteger(v)&&v>=0&&v<=59999;
+const bestTime=t=>{const n=tot(t);if(n===null)return null;const times=[1,2].filter(i=>t['score'+i]!==null&&t['score'+i]!==undefined&&t['score'+i]!==''&&Number(t['score'+i])===n&&validTime(t['time'+i])).map(i=>t['time'+i]);return times.length?Math.min(...times):null};
+const timeText=v=>validTime(v)?String(Math.floor(v/60)).padStart(2,'0')+':'+String(v%60).padStart(2,'0'):'未計測';
+function cmp(a,b,d){const z=tot(b,d)-tot(a,d);if(z)return z;const x=bestTime(a),y=bestTime(b);if(x===y)return 0;if(x===null)return 1;if(y===null)return -1;return x-y}
+function ranks(d,g){const a=d.teams.filter(t=>t.division===g&&tot(t,d)!==null).sort((p,q)=>cmp(p,q,d));let r=0;return a.map((t,i)=>{if(!i||cmp(a[i-1],t,d))r=i+1;return{t,r,n:tot(t,d)}}).sort((p,q)=>p.r-q.r)}
 const ord=d=>[...d.teams].sort((a,b)=>String(a.match).localeCompare(String(b.match),'ja',{numeric:true}));
 const tbl=(h,rows)=>'<table><thead><tr>'+h.map(x=>'<th>'+esc(x)+'</th>').join('')+'</tr></thead><tbody>'+rows.map(r=>'<tr>'+r.map(c=>'<td>'+c+'</td>').join('')+'</tr>').join('')+'</tbody></table>';
 const mmss=n=>String(Math.floor(n/60)).padStart(2,'0')+':'+String(n%60).padStart(2,'0');
 const left=t=>t.end?Math.max(0,Math.ceil((t.end-Date.now())/1000)):t.left;
 function ytEmbed(u){try{const x=new URL(u);if(x.protocol!=='https:')return '';let id='';if(x.hostname==='youtu.be')id=x.pathname.split('/')[1];else if(['youtube.com','www.youtube.com','m.youtube.com','www.youtube-nocookie.com','youtube-nocookie.com'].includes(x.hostname)){if(x.pathname==='/watch')id=x.searchParams.get('v');else if(/^\/(live|embed|shorts)\//.test(x.pathname))id=x.pathname.split('/')[2];}return /^[\w-]{11}$/.test(id||'')?id:''}catch(e){return ''}}
-function divisionRankHtml(d){const gs=[...new Set(d.teams.map(t=>t.division))];return gs.map(g=>{const r=ranks(d,g);return'<h3>'+esc(g)+'</h3>'+(r.length?tbl(['順位','チーム','第1','第2','最高得点'],r.map(({t,r,n})=>[r,t.teamName,t.score1??'—',t.score2??'—',n].map(esc))):'<p class="muted">未採点</p>')}).join('')||'<p class="muted">大会当日に掲載予定です。</p>';}
+function divisionRankHtml(d){const gs=[...new Set(d.teams.map(t=>t.division))];return gs.map(g=>{const r=ranks(d,g);return'<h3>'+esc(g)+'</h3>'+(r.length?tbl(['順位','チーム','第1','第1タイム','第2','第2タイム','最高得点','採用タイム'],r.map(({t,r,n})=>[r,t.teamName,t.score1??'—',timeText(t.time1),t.score2??'—',timeText(t.time2),n,timeText(bestTime(t))].map(esc))):'<p class="muted">未採点</p>')}).join('')||'<p class="muted">大会当日に掲載予定です。</p>';}
 function overallRanks(d){
  const scored=d.teams.filter(t=>tot(t,d)!==null).sort((a,b)=>cmp(a,b,d));let r=0;
  return scored.map((t,i)=>{if(!i||cmp(scored[i-1],t,d))r=i+1;return {t,r,n:tot(t,d)}}).concat(d.teams.filter(t=>tot(t,d)===null).map(t=>({t,r:null,n:null})));
 }
 function overallRankHtml(d){
  const rows=overallRanks(d),date=day===0?'12月26日':'12月27日';
- const heading='<div class="overall-title">'+date+' 総合順位</div>';
+ const heading='<div class="overall-title">'+date+' 総合順位</div><p class="muted">最高得点順・同点時は採用タイムが短い順（未計測は同点の計測済みチームより後）</p>';
  if(!rows.length)return heading+'<p class="muted">大会当日に掲載予定です。</p>';
  const cell=(cls,v)=>'<div class="overall-cell '+cls+'">'+v+'</div>';
  const score=v=>v===null||v===undefined||v===''||!Number.isFinite(+v)?'—':esc(v)+'点';
- return heading+'<div class="overall-list"><div class="overall-head">'+['順位','チーム名','部門名','第1競技','第2競技','最高得点'].map(x=>'<div>'+x+'</div>').join('')+'</div>'+rows.map(({t,r,n})=>'<div class="overall-row" data-rank="'+(r===null?'pending':r)+'">'+cell('overall-place',r===null?'—':(['','🥇','🥈','🥉'][r]||'')+r+'位')+cell('overall-name',esc(t.teamName))+cell('overall-division',esc(t.division))+cell('overall-score','<span class="overall-label">第1競技</span>'+score(t.score1))+cell('overall-score','<span class="overall-label">第2競技</span>'+score(t.score2))+cell('overall-total','<span class="overall-label">最高得点</span>'+(n===null?'未採点':score(n)))+'</div>').join('')+'</div>';
+ return heading+'<div class="overall-list"><div class="overall-head">'+['順位','チーム名','部門名','第1競技','第2競技','最高得点'].map(x=>'<div>'+x+'</div>').join('')+'</div>'+rows.map(({t,r,n})=>'<div class="overall-row" data-rank="'+(r===null?'pending':r)+'">'+cell('overall-place',r===null?'—':(['','🥇','🥈','🥉'][r]||'')+r+'位')+cell('overall-name',esc(t.teamName))+cell('overall-division',esc(t.division))+cell('overall-score','<span class="overall-label">第1競技</span>'+score(t.score1)+'<span class="rank-time">'+timeText(t.time1)+'</span>')+cell('overall-score','<span class="overall-label">第2競技</span>'+score(t.score2)+'<span class="rank-time">'+timeText(t.time2)+'</span>')+cell('overall-total','<span class="overall-label">最高得点</span>'+(n===null?'未採点':score(n)+'<span class="rank-time">'+timeText(bestTime(t))+'</span>'))+'</div>').join('')+'</div>';
 }
 /* ---- public render ---- */
 function setDay(n){resetForm();draft=null;$('orderPreview').hidden=true;day=n;$('d0').className=n?'':'on';$('d1').className=n?'on':'';$('editDay').value=n;renderAll();if(!$('admin').hidden)adminRender()}
@@ -621,18 +626,19 @@ const today=jstDate();const days=Math.round((Date.parse('2026-12-26')-Date.parse
 setInterval(tick,250);$('q').oninput=renderAll;
 /* ---- admin ---- */
 function resetForm(){$('tf').reset();$('f_idx').value=''}
-const ff={name:'teamName',members:'members',vis:'memberVisibility',div:'division',match:'match',start:'start',field:'field',s1:'score1',s2:'score2',man:'manual'};
+const ff={name:'teamName',members:'members',vis:'memberVisibility',div:'division',match:'match',start:'start',field:'field',s1:'score1',s2:'score2'};
 $('tf').onsubmit=e=>{e.preventDefault();const t={uid:uid()},i=$('f_idx').value;
 for(const[k,f]of Object.entries(ff)){const v=$('f_'+k).value;t[f]=['score1','score2','manual'].includes(f)?(v===''?null:+v):v.trim()}
-if(i!==''){Object.assign(t,{uid:D().teams[+i].uid,from:D().teams[+i].from});logScore(D().teams[+i],t);D().teams[+i]=t}else D().teams.push(t);resetForm();persist()};
-function logScore(o,n){const a=[o.score1,o.score2].map(x=>x??'—').join('/'),b=[n.score1,n.score2].map(x=>x??'—').join('/');if(a!==b)D().history.push({at:new Date().toLocaleString('ja-JP'),name:n.teamName,before:a,after:b})}
-$('adminTeams').onclick=e=>{const b=e.target,d=D();if(b.dataset.e!==undefined){const t=d.teams[+b.dataset.e];$('f_idx').value=b.dataset.e;for(const[k,f]of Object.entries(ff))$('f_'+k).value=t[f]??(f==='memberVisibility'?'private':'');$('tf').scrollIntoView({behavior:'smooth'})}
+for(const k of [1,2]){const m=$('f_t'+k+'m').value,sec=$('f_t'+k+'s').value;if(m===''&&sec===''){t['time'+k]=null;continue}if(m===''||sec===''||!Number.isInteger(+m)||+m<0||+m>999||!Number.isInteger(+sec)||+sec<0||+sec>59)return toast('第'+k+'競技の分・秒を確認してください',true);if(t['score'+k]===null)return toast('タイムと得点を一緒に入力してください',true);t['time'+k]=+m*60+ +sec;}
+if(i!==''){Object.assign(t,{uid:D().teams[+i].uid,from:D().teams[+i].from,manual:D().teams[+i].manual});logScore(D().teams[+i],t);D().teams[+i]=t}else D().teams.push(t);resetForm();persist()};
+function logScore(o,n){const describe=t=>[1,2].map(i=>(t['score'+i]??'—')+'点 '+timeText(t['time'+i])).join(' / '),a=describe(o),b=describe(n);if(a!==b)D().history.push({at:new Date().toLocaleString('ja-JP'),name:n.teamName,before:a,after:b})}
+$('adminTeams').onclick=e=>{const b=e.target,d=D();if(b.dataset.e!==undefined){const t=d.teams[+b.dataset.e];$('f_idx').value=b.dataset.e;for(const[k,f]of Object.entries(ff))$('f_'+k).value=t[f]??(f==='memberVisibility'?'private':'');for(const k of [1,2]){const v=t['time'+k];$('f_t'+k+'m').value=validTime(v)?Math.floor(v/60):'';$('f_t'+k+'s').value=validTime(v)?v%60:'';}$('tf').scrollIntoView({behavior:'smooth'})}
 if(b.dataset.d!==undefined&&confirm('削除しますか？')){d.teams.splice(+b.dataset.d,1);resetForm();persist()}};
-function adminRender(){syncProfileAdmin();const d=D();$('e_now').value=d.now;$('e_next').value=d.next;$('e_notice').value=d.notice;$('e_video').value=d.video;$('e_mode').value='max';$('e_tie').value=d.tie;$('e_prog').value=d.program.map(r=>r.join(', ')).join('\n');
-$('adminTeams').innerHTML=d.teams.length?'<div class="admincards">'+d.teams.map((t,i)=>'<div class="matchrow"><h3>'+esc(t.teamName)+'</h3><small>'+esc(t.division)+' ／ 試合 '+esc(t.match||'未定')+'</small><p style="white-space:pre-line;margin:6px 0">'+esc(t.members||'メンバー未登録')+'</p><p>第1 '+esc(t.score1??'—')+' ／ 第2 '+esc(t.score2??'—')+'</p><div class="actions"><button class="sec" data-e="'+i+'">編集</button><button class="del" data-d="'+i+'">削除</button></div></div>').join('')+'</div>':'チームは未登録です。';
+function adminRender(){syncProfileAdmin();const d=D();$('e_now').value=d.now;$('e_next').value=d.next;$('e_notice').value=d.notice;$('e_video').value=d.video;$('e_mode').value='max';$('e_tie').value='time';$('e_prog').value=d.program.map(r=>r.join(', ')).join('\n');
+$('adminTeams').innerHTML=d.teams.length?'<div class="admincards">'+d.teams.map((t,i)=>'<div class="matchrow"><h3>'+esc(t.teamName)+'</h3><small>'+esc(t.division)+' ／ 試合 '+esc(t.match||'未定')+'</small><p style="white-space:pre-line;margin:6px 0">'+esc(t.members||'メンバー未登録')+'</p><p>第1 '+esc(t.score1??'—')+'点 '+timeText(t.time1)+' ／ 第2 '+esc(t.score2??'—')+'点 '+timeText(t.time2)+'</p><div class="actions"><button class="sec" data-e="'+i+'">編集</button><button class="del" data-d="'+i+'">削除</button></div></div>').join('')+'</div>':'チームは未登録です。';
 $('top_div').innerHTML=[...new Set(d.teams.map(t=>t.division))].map(g=>'<option>'+esc(g)+'</option>').join('');
 $('hist').innerHTML=tbl(['日時','チーム','変更前','変更後'],[...d.history].reverse().map(h=>[h.at,h.name,h.before,h.after].map(esc)));$('adminRank').innerHTML=divisionRankHtml(d);renderMatches()}
-function saveInfo(){const d=D();d.now=$('e_now').value;d.next=$('e_next').value;d.notice=$('e_notice').value;d.video=$('e_video').value.trim();d.mode='max';d.tie=$('e_tie').value;persist()}
+function saveInfo(){const d=D();d.now=$('e_now').value;d.next=$('e_next').value;d.notice=$('e_notice').value;d.video=$('e_video').value.trim();d.mode='max';d.tie='time';persist()}
 function saveProg(){D().program=$('e_prog').value.split('\n').filter(x=>x.trim()).map(x=>{const k=x.indexOf(',');return k<0?[x.trim(),'']:[x.slice(0,k).trim(),x.slice(k+1).trim()]});persist()}
 let draft=null, draftSecondStart="";
 function groups(d=D()){const m=new Map();for(const t of d.teams.filter(t=>String(t.match??'').trim()).sort((a,b)=>(a.start||'99:99').localeCompare(b.start||'99:99')||String(a.match).localeCompare(String(b.match),'ja',{numeric:true}))){const key=t.start||'未定:'+t.match;if(!m.has(key))m.set(key,[]);m.get(key).push(t)}return [...m.values()]}
@@ -655,13 +661,13 @@ function resetProgress(){if(confirm('進行を開始前に戻しますか？ 得
 function timer(a){const d=D(),t=d.timer;if(a==='start'){if(t.end&&left(t)>0)return;const n=t.paused?t.left:+$('t_sec').value;if(!(n>=1&&n<=3600))return;t.end=Date.now()+n*1000;t.paused=false}
 else if(a==='pause'){t.left=left(t);t.end=0;t.paused=t.left>0}else{const n=+$('t_sec').value;if(!(n>=1&&n<=3600))return;d.timer={left:n,end:0}}persist('タイマーを更新しました')}
 function copyTop(){const a=ranks(D(),$('top_div').value).filter(x=>x.r<=3);if(day!==0||a.length!==3||new Set(a.map(x=>x.r)).size!==3)return alert('26日の部門から同点なしの3チームを確定してください');
-if(!confirm('27日に得点なしで追加しますか？'))return;a.forEach(({t})=>{if(!S[1].teams.some(x=>x.from===t.uid))S[1].teams.push({...t,from:t.uid,uid:uid(),score1:null,score2:null,manual:null,match:'',start:'',field:''})});persist()}
+if(!confirm('27日に得点なしで追加しますか？'))return;a.forEach(({t})=>{if(!S[1].teams.some(x=>x.from===t.uid))S[1].teams.push({...t,from:t.uid,uid:uid(),score1:null,score2:null,time1:null,time2:null,manual:null,match:'',start:'',field:''})});persist()}
 /* ---- csv / files ---- */
 const csv=r=>r.map(x=>x.map(v=>'"'+String(v??'').replace(/"/g,'""').replace(/^[=+@-]/,"'$&")+'"').join(',')).join('\r\n');
 function parse(s){const R=[];let r=[],v='',q=false;s=s.replace(/^\ufeff/,'');for(let i=0;i<s.length;i++){const c=s[i];if(c==='"'){if(q&&s[i+1]==='"'){v+='"';i++}else q=!q}else if(!q&&(c===','||c==='\n'||c==='\r')){r.push(v);v='';if(c!==','){R.push(r);r=[];if(c==='\r'&&s[i+1]==='\n')i++}}else v+=c}if(v||r.length){r.push(v);R.push(r)}return R}
 function dl(name,text){toast(name+' のダウンロードを開始しました');
 const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\ufeff'+text],{type:'text/plain'}));a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)}
-const resultCsv=()=>csv([['部門','順位','チーム','第1','第2','最高得点'],...[...new Set(D().teams.map(t=>t.division))].flatMap(g=>ranks(D(),g).map(({t,r,n})=>[g,r,t.teamName,t.score1,t.score2,n]))]);
+const resultCsv=()=>csv([['部門','順位','チーム','第1得点','第1タイム','第2得点','第2タイム','最高得点','採用タイム'],...[...new Set(D().teams.map(t=>t.division))].flatMap(g=>ranks(D(),g).map(({t,r,n})=>[g,r,t.teamName,t.score1,timeText(t.time1),t.score2,timeText(t.time2),n,timeText(bestTime(t))]))]);
 function printResults(){$('pub').hidden=false;$('admin').hidden=true;try{window.print()}finally{route()}}
 $('csvIn').onchange=async e=>{try{const f=e.target.files[0];if(!f)return;const ok=[...$('f_div').options].map(o=>o.value),rows=parse(await f.text()).slice(1).filter(r=>r[0]);
 const list=rows.map(r=>{if(!ok.includes(r[1]))throw Error('部門名がひな形と一致しません: '+r[1]);return{uid:uid(),teamName:r[0],division:r[1],members:(r[2]||'').replace(/\|/g,'\n'),memberVisibility:'private',match:'',start:'',field:'',score1:null,score2:null}});
